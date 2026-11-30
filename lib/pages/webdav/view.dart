@@ -2,6 +2,7 @@ import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/view_insets_safe_area.dart';
 import 'package:PiliPlus/pages/webdav/webdav.dart';
+import 'package:PiliPlus/pages/webdav/webdav_client.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -26,6 +27,15 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
   final _passwordCtr = TextEditingController(text: Pref.webdavPassword);
   final _directoryCtr = TextEditingController(text: Pref.webdavDirectory);
   bool _obscureText = true;
+
+  /// 取界面当前输入值组装配置：保存/备份/恢复都用它，
+  /// 不依赖 Pref 里可能还没保存的旧值。
+  WebDavConfig _currentConfig() => (
+        uri: _uriCtr.text.trim(),
+        username: _usernameCtr.text.trim(),
+        password: _passwordCtr.text,
+        directory: _directoryCtr.text.trim(),
+      );
 
   @override
   void dispose() {
@@ -100,7 +110,7 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
                         borderRadius: Style.mdRadius,
                       ),
                     ),
-                    onPressed: WebDav().backup,
+                    onPressed: () => WebDav().backup(config: _currentConfig()),
                     child: const Text('备份设置'),
                   ),
                 ),
@@ -112,7 +122,7 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
                         borderRadius: Style.mdRadius,
                       ),
                     ),
-                    onPressed: WebDav().restore,
+                    onPressed: () => WebDav().restore(config: _currentConfig()),
                     child: const Text('恢复设置'),
                   ),
                 ),
@@ -130,25 +140,24 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
           child: FloatingActionButton(
             child: const Icon(Icons.save),
             onPressed: () async {
-              await GStorage.setting.putAll({
-                SettingBoxKey.webdavUri: _uriCtr.text,
-                SettingBoxKey.webdavUsername: _usernameCtr.text,
-                SettingBoxKey.webdavPassword: _passwordCtr.text,
-                SettingBoxKey.webdavDirectory: _directoryCtr.text,
-              });
-              if (_uriCtr.text.isEmpty) {
+              final config = _currentConfig();
+              if (config.uri.isEmpty) {
+                SmartDialog.showToast('请填写服务器地址');
                 return;
               }
-              try {
-                final res = await WebDav().init();
-                if (res.first) {
-                  SmartDialog.showToast('配置成功');
-                } else {
-                  SmartDialog.showToast('配置失败: ${res.second}');
-                }
-              } catch (e) {
-                SmartDialog.showToast('配置失败: ${e.toString()}');
-                return;
+              // 先用刚输入的凭据/目录真实验证连通性，通过后才落库并提示成功；
+              // 失败时直接展示客户端映射出的中文错误（401 识别为认证失败）。
+              final res = await WebDav().init(config: config);
+              if (res.first) {
+                await GStorage.setting.putAll({
+                  SettingBoxKey.webdavUri: config.uri,
+                  SettingBoxKey.webdavUsername: config.username,
+                  SettingBoxKey.webdavPassword: config.password,
+                  SettingBoxKey.webdavDirectory: config.directory,
+                });
+                SmartDialog.showToast('配置成功');
+              } else {
+                SmartDialog.showToast('配置失败：${res.second}');
               }
             },
           ),
