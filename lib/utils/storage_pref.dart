@@ -642,6 +642,10 @@ abstract final class Pref {
   static String get webdavDirectory =>
       _setting.get(SettingBoxKey.webdavDirectory, defaultValue: '/');
 
+  /// 是否忽略 https 证书校验：自签证书（家用 NAS / OpenList / 内网）需要开启
+  static bool get webdavAllowBadCert =>
+      _setting.get(SettingBoxKey.webdavAllowBadCert, defaultValue: false);
+
   static bool get showPgcTimeline =>
       _setting.get(SettingBoxKey.showPgcTimeline, defaultValue: true);
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 
 /// WebDAV 连接配置（显式传入，不依赖 Pref 里可能还没保存的旧值）。
 ///
@@ -12,6 +13,7 @@ typedef WebDavConfig = ({
   String username,
   String password,
   String directory,
+  bool allowBadCert,
 });
 
 /// WebDAV 备份异常——全部携带对用户友好的中文文案，UI 层直接 Toast，
@@ -44,6 +46,9 @@ class WebDavClient {
     required this.config,
     required this.appName,
     required this.platformName,
+    // https 自签证书（家用 NAS / OpenList / 内网 WebDAV）：为 true 时忽略证书校验；
+    // false 时证书异常按「证书校验失败」文案提示，不放行
+    this.allowBadCertificate = false,
     // 坚果云等公网 WebDAV 响应偏慢：连接 15s，收发 60s
     this.connectTimeout = const Duration(seconds: 15),
     this.sendTimeout = const Duration(seconds: 60),
@@ -58,6 +63,9 @@ class WebDavClient {
 
   /// 平台标识（拼进备份文件名，区分手机/平板/桌面）
   final String platformName;
+
+  /// 是否忽略 https 证书校验（自签证书场景必须打开）
+  final bool allowBadCertificate;
 
   final Duration connectTimeout;
   final Duration sendTimeout;
@@ -118,7 +126,7 @@ class WebDavClient {
 
   /// 每次新建独立 Dio：不复用项目请求客户端，也不跨调用缓存实例。
   Dio _newDio() {
-    return Dio(BaseOptions(
+    final dio = Dio(BaseOptions(
       connectTimeout: connectTimeout,
       sendTimeout: sendTimeout,
       receiveTimeout: receiveTimeout,
@@ -131,6 +139,15 @@ class WebDavClient {
         HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
       },
     ));
+    // 自签证书放行：默认 Dio 会以 badCertificate 抛异常，家用 NAS / OpenList
+    // 这类 10 年自签证书站点会直接连不上，需要显式替换 HttpClient 的校验回调。
+    if (allowBadCertificate) {
+      dio.httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () => HttpClient()
+          ..badCertificateCallback = (cert, host, port) => true,
+      );
+    }
+    return dio;
   }
 
   /// 备份：PUT 上传设置 JSON 字节。
@@ -316,13 +333,23 @@ class WebDavClient {
 
   /// Dio 异常 → 中文文案映射。
   WebDavException _toChinese(DioException e) {
+    // IO 适配器在 TLS 握手失败时抛的是 DioExceptionType.unknown + HandshakeException
+    // （并不总是 badCertificate），若不单独识别，用户只会看到「未知错误」。
+    final error = e.error;
+    if (error is HandshakeException ||
+        error is TlsException ||
+        error is CertificateException) {
+      return WebDavException(
+          '证书校验失败：服务器使用了自签或不受信任的证书。若这是你自己的 NAS / OpenList，请打开「忽略证书校验」后重试');
+    }
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
         return WebDavException('连接超时，请检查网络与服务器地址');
       case DioExceptionType.badCertificate:
-        return WebDavException('证书校验失败，请检查地址是否为 https 或自签证书');
+        return WebDavException(
+            '证书校验失败：服务器使用了自签或不受信任的证书。若这是你自己的 NAS / OpenList，请打开「忽略证书校验」后重试');
       case DioExceptionType.connectionError:
         return WebDavException('连接服务器失败，请检查网络与地址');
       case DioExceptionType.badResponse:

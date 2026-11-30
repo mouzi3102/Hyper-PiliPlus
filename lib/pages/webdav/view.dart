@@ -28,6 +28,10 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
   final _directoryCtr = TextEditingController(text: Pref.webdavDirectory);
   bool _obscureText = true;
 
+  /// 忽略 https 证书校验：自签证书站点（OpenList / 家用 NAS / 内网）必须开启，
+  /// 否则 Dio 直接以 badCertificate 拒连，表现为「证书校验失败」。
+  bool _allowBadCert = Pref.webdavAllowBadCert;
+
   /// 取界面当前输入值组装配置：保存/备份/恢复都用它，
   /// 不依赖 Pref 里可能还没保存的旧值。
   WebDavConfig _currentConfig() => (
@@ -35,6 +39,7 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
         username: _usernameCtr.text.trim(),
         password: _passwordCtr.text,
         directory: _directoryCtr.text.trim(),
+        allowBadCert: _allowBadCert,
       );
 
   @override
@@ -101,6 +106,16 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
               ),
             ),
             const SizedBox(height: 20),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('忽略证书校验'),
+              subtitle: const Text(
+                '自签证书 / 家用 NAS / 内网 WebDAV 才需要打开；公网服务请保持关闭',
+              ),
+              value: _allowBadCert,
+              onChanged: (value) => setState(() => _allowBadCert = value),
+            ),
+            const SizedBox(height: 20),
             Row(
               children: [
                 Expanded(
@@ -154,6 +169,7 @@ class _WebDavSettingPageState extends State<WebDavSettingPage> {
                   SettingBoxKey.webdavUsername: config.username,
                   SettingBoxKey.webdavPassword: config.password,
                   SettingBoxKey.webdavDirectory: config.directory,
+                  SettingBoxKey.webdavAllowBadCert: config.allowBadCert,
                 });
                 SmartDialog.showToast('配置成功');
               } else {

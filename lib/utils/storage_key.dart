@@ -201,7 +201,8 @@ abstract final class SettingBoxKey {
   static const String webdavUri = 'webdavUri',
       webdavUsername = 'webdavUsername',
       webdavPassword = 'webdavPassword',
-      webdavDirectory = 'webdavDirectory';
+      webdavDirectory = 'webdavDirectory',
+      webdavAllowBadCert = 'webdavAllowBadCert';
 
   static const String enableSponsorBlock = 'enableSponsorBlock',
       blockSettings = 'blockSettings',

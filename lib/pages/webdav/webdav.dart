@@ -24,12 +24,15 @@ class WebDav {
         username: Pref.webdavUsername,
         password: Pref.webdavPassword,
         directory: Pref.webdavDirectory,
+        allowBadCert: Pref.webdavAllowBadCert,
       );
 
   WebDavClient _client(WebDavConfig config) => WebDavClient(
         config: config,
         appName: Constants.appName,
         platformName: DeviceUtils.platformName,
+        // 自签证书站点（家用 NAS / OpenList / 内网）由用户在设置页开关决定是否放行
+        allowBadCertificate: config.allowBadCert,
       );
 
   /// 保存配置前的凭据/目录验证；返回 (成功, 错误文案)。
