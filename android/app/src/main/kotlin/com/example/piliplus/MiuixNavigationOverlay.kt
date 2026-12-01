@@ -210,8 +210,11 @@ internal class MiuixNavigationOverlay(
     }
 
     private fun updateBackdropSampling() {
+        // 不再等 uiState.visible：底栏出现之前就要有 PixelCopy 预热，否则首帧
+        // 拿不到 backdrop，玻璃会先退化成 fallbackTint 纯色块再变玻璃。
+        // 真实 bounds 由 Compose 侧估算 + onGloballyPositioned 覆盖。
         backdropSampler.setEnabled(
-            uiState.visible && uiState.backdropSampling && !backdropSamplingPaused && !overlayOccluded,
+            uiState.backdropSampling && !backdropSamplingPaused && !overlayOccluded,
         )
     }
 

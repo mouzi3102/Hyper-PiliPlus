@@ -1,6 +1,7 @@
 package com.aritxonly.hyperpiliplus
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -28,11 +31,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +49,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,6 +72,7 @@ import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColorScheme
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
@@ -138,6 +145,59 @@ internal fun DeadlinerNavigationOverlayContent(
     val backdrop = rememberLayerBackdrop()
     var navigationBounds by remember { mutableStateOf<FlutterBackdropBounds?>(null) }
 
+    // 冷启动首帧不播入场动画：本次进程内第一次让底栏出现时直接落位，
+    // 之后（切页/隐藏后再显示）才恢复淡入 + 上滑。rememberSaveable 在进程存活期间
+    // 保留、冷启动重置，正好是想要的行为。
+    var isFirstAppearance by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(state.visible) {
+        if (state.visible && isFirstAppearance) {
+            isFirstAppearance = false
+        }
+    }
+
+    // snapshot 未就绪时不画「纯色态」：底栏先整体 alpha=0，等首个 PixelCopy
+    // 回来（或 600ms 兜底到期）再以 160ms 淡入，避免「半透明块 → 玻璃」二次渲染。
+    var fallbackDeadlinePassed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(600)
+        fallbackDeadlinePassed = true
+    }
+    val readyAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (backdropSnapshot != null || fallbackDeadlinePassed) 1f else 0f,
+        animationSpec = tween(160),
+        label = "backdrop-ready-alpha",
+    )
+
+    // 采样预热：不等 visible 就先把底栏区域估出来，让 PixelCopy 在底栏出现前
+    // 就有内容可采；真实 bounds 到达后由 MiuixFloatingTabBar 的
+    // onGloballyPositioned 覆盖，这里只是提前量。
+    val rootView = LocalView.current.rootView
+    val density = LocalDensity.current
+    val navigationBarInsetPx = WindowInsets.navigationBars.getBottom(density)
+
+    Box(
+        modifier = Modifier.onGloballyPositioned {
+            // 用 root view（decor）的像素尺寸算，避免 ComposeView 自身是
+            // WRAP_CONTENT、拿不到窗口尺寸的问题；窗口边缘到边缘与否都不影响。
+            val windowWidth = rootView.width
+            val windowHeight = rootView.height
+            // 只在真实 bounds 还没到（底栏未参与布局）时预热；一旦底栏自己的
+            // onGloballyPositioned 报过真实 bounds，就不再覆盖，避免估算值把它盖掉。
+            if (navigationBounds == null && windowWidth > 0 && windowHeight > 0) {
+                val sideInsetPx = with(density) { 16.dp.roundToPx() }
+                val barHeightPx = with(density) { 54.dp.roundToPx() }
+                val bottomGapPx = with(density) { 4.dp.roundToPx() } + navigationBarInsetPx
+                onBackdropBoundsChanged(
+                    FlutterBackdropBounds(
+                        left = sideInsetPx,
+                        top = windowHeight - bottomGapPx - barHeightPx,
+                        width = windowWidth - sideInsetPx * 2,
+                        height = barHeightPx,
+                    ),
+                )
+            }
+        },
+    ) {
     MaterialTheme(colorScheme = materialColors) {
         MiuixTheme(colors = miuixColors) {
             val fraction by androidx.compose.animation.core.animateFloatAsState(
@@ -157,10 +217,19 @@ internal fun DeadlinerNavigationOverlayContent(
             ) {
                 AnimatedVisibility(
                     visible = state.visible,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(260)) { it / 2 },
+                    enter = if (isFirstAppearance) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(tween(180)) + slideInVertically(tween(260)) { it / 2 }
+                    },
                     exit = fadeOut(tween(140)) + slideOutVertically(tween(220)) { it / 2 },
                 ) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = readyAlpha },
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
                     FloatingNavigationEdgeMask(bottomLift = state.bottomLiftDp.dp)
                     Column(
                         modifier = Modifier
@@ -224,6 +293,7 @@ internal fun DeadlinerNavigationOverlayContent(
                 }
             }
         }
+    }
     }
 }
 
